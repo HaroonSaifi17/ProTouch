@@ -1,26 +1,21 @@
 import express, { Request, Response } from "express";
 import ServiceModel from "./../models/services";
 const router = express.Router();
-import path from "path";
 import ProductModel from "../models/product";
 import OrderModel from "../models/order";
 
-router.get("/image/:url", async (req: Request, res: Response) => {
-  try {
-    const fileUrl = req.params.url;
-    const filePath = path.join(__dirname, "../files/images/", fileUrl);
-    res.sendFile(filePath);
-  } catch (error: any) {
-    res.status(401).send(error.message).end();
-  }
-});
+router.use("/image", express.static("./files/images", {
+  dotfiles: "deny",
+  index: false,
+  setHeaders(res) {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+  },
+}));
 
 router.get("/getService", async (req: Request, res: Response) => {
   try {
     const services = await ServiceModel.find();
-    services.forEach((service) => {
-      service._id = service._id.toString();
-    });
     res.status(200).json(services);
   } catch (error: any) {
     res.status(401).send(error.message).end();
@@ -34,8 +29,9 @@ router.get("/getProduct/:id", async (req: Request, res: Response) => {
       throw new Error("Missing ID parameter");
     }
     const services = await ServiceModel.findById(id).select("products name");
-    let productDetails = await Promise.all(
-      services!.products.map(async (productId) => {
+    if (!services) return res.sendStatus(404);
+    const productDetails = await Promise.all(
+      services.products.map(async (productId) => {
         const product = await ProductModel.findById(productId);
         if (!product) {
           throw new Error(`Product with ID ${productId} not found`);
@@ -43,9 +39,6 @@ router.get("/getProduct/:id", async (req: Request, res: Response) => {
         return product;
       }),
     );
-    productDetails.forEach((product) => {
-      product._id = product._id.toString();
-    });
     res.status(200).json({products:productDetails,name:services?.name});
   } catch (error: any) {
     res.status(401).send(error.message).end();

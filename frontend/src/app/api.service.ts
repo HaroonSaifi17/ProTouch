@@ -19,8 +19,13 @@ export class ApiService {
     this.arrayLengthSubject.asObservable();
 
   constructor(private http: HttpClient) {
-    const storedValue = localStorage.getItem('cart');
-    const array = storedValue ? JSON.parse(storedValue) : [];
+    let array: ReturnType<ApiService['getArray']> = [];
+    try {
+      const stored = JSON.parse(localStorage.getItem('cart') || '[]');
+      if (Array.isArray(stored)) array = stored.filter(item => item && typeof item === 'object');
+    } catch {
+      // Invalid or unavailable storage should not prevent the app from loading.
+    }
 
     this.arraySubject = new BehaviorSubject<
       { name: string; price: string; id: string; pid: string; pname: string }[]
@@ -37,7 +42,11 @@ export class ApiService {
   }
 
   saveArrayToLocalStorage(array: any[]): void {
-    localStorage.setItem('cart', JSON.stringify(array));
+    try {
+      localStorage.setItem('cart', JSON.stringify(array));
+    } catch {
+      // Keep the cart usable in memory when storage is unavailable.
+    }
     this.arraySubject.next(array);
     this.arrayLengthSubject?.next(array.length);
   }
