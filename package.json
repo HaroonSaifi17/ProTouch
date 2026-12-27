@@ -4,14 +4,14 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "install": "npm install concurrently --save & concurrently \"cd backend && npm install\" \"cd frontend && npm install\"",
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "concurrently \"cd backend && npm run dev\" \"cd frontend && ng serve\""
+    "dev": "concurrently -k \"cd backend && bun run dev\" \"cd frontend && bun run start\"",
+    "setup": "bun install --cwd backend && bun install --cwd frontend",
+    "build": "cd backend && bun run build && cd ../frontend && bun run build"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "concurrently": "^8.2.2"
+    "concurrently": "^9.2.5"
   }
 }

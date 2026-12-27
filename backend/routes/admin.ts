@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "fs";
 import express, { Request, Response } from "express";
 import ServiceModel from "./../models/services";
@@ -8,26 +9,26 @@ import OrderModel from "../models/order";
 const passport = require("passport");
 const jwt = require("jsonwebtoken");
 
+async function removeImage(filename: string) {
+  if (!filename || /[\\/]/.test(filename) || filename.startsWith(".")) return;
+  await fs.promises.rm("./files/images/" + filename, { force: true });
+}
+
 const storage = multer.diskStorage({
-  destination: function (
-    req: Request,
-    file: Express.Multer.File,
-    cb: Function
-  ) {
-    cb(null, "./files/images");
-  },
-  filename: function (req: Request, file: Express.Multer.File, cb: Function) {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    let ext = file.originalname.substring(
-      file.originalname.lastIndexOf("."),
-      file.originalname.length
-    );
-    const name = file.fieldname + "-" + uniqueSuffix + ext;
-    cb(null, name);
+  destination: "./files/images",
+  filename(_req, file, cb) {
+    const format = file.mimetype.split("/")[1];
+    cb(null, randomUUID() + "." + format);
   },
 });
 
-const upload = multer({ storage: storage });
+const upload = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter(_req, file, cb) {
+    cb(null, /^image\/(jpeg|png|webp|gif)$/.test(file.mimetype));
+  },
+});
 
 router.post(
   "/addService",
@@ -35,6 +36,7 @@ router.post(
   upload.single("img"),
   async (req: Request, res: Response) => {
     try {
+      if (!req.file) return res.status(400).json({ message: "A JPEG, PNG, WebP or GIF is required" });
       const { name, description } = req.body;
       const service = new ServiceModel({
         img: req.file?.filename,
@@ -56,7 +58,7 @@ router.post(
   upload.single("img"),
   async (req: Request, res: Response) => {
     try {
-      console.log(req.body);
+      if (!req.file) return res.status(400).json({ message: "A JPEG, PNG, WebP or GIF is required" });
       const { name, description, id, price } = req.body;
       const product = new ProductModel({
         img: req.file?.filename,
@@ -104,32 +106,11 @@ router.delete(
   async (req: Request, res: Response) => {
     try {
       const id = req.params.id;
-      const productIds = await ServiceModel.findById(id).select("products img");
-      fs.unlink(
-        "./files/images/" + productIds!.img,
-        (err: NodeJS.ErrnoException | null) => {
-          if (err) {
-            console.error("Error deleting file:", err);
-          } else {
-            console.log("File deleted successfully");
-          }
-        }
-      );
-      await ServiceModel.findByIdAndDelete(id);
-      productIds?.products.forEach((items) => {
-        const img = ProductModel.findById(items).select(" img");
-        fs.unlink(
-          "./files/images/" + img,
-          (err: NodeJS.ErrnoException | null) => {
-            if (err) {
-              console.error("Error deleting file:", err);
-            } else {
-              console.log("File deleted successfully");
-            }
-          }
-        );
-        ProductModel.findByIdAndDelete(items);
-      });
+      const service = await ServiceModel.findByIdAndDelete(id);
+      if (!service) return res.sendStatus(404);
+      const products = await ProductModel.find({ _id: { $in: service.products } }).select("img");
+      await ProductModel.deleteMany({ _id: { $in: service.products } });
+      await Promise.all([service, ...products].map(item => removeImage(item.img)));
       res.status(200).end();
     } catch (error) {
       res.status(401).send(error).end();
@@ -143,24 +124,14 @@ router.delete(
     try {
       const sid = req.query.sid;
       const pid = req.query.pid;
-      const pImg = await ProductModel.findById(pid).select("img");
-      fs.unlink(
-        "./files/images/" + pImg!.img,
-        (err: NodeJS.ErrnoException | null) => {
-          if (err) {
-            console.error("Error deleting file:", err);
-          } else {
-            console.log("File deleted successfully");
-          }
-        }
+      if (typeof sid !== "string" || typeof pid !== "string") return res.sendStatus(400);
+      const service = await ServiceModel.findOneAndUpdate(
+        { _id: sid, products: pid },
+        { $pull: { products: pid } }
       );
-      await ProductModel.findByIdAndDelete(pid);
-      const pIds = await ServiceModel.findById(sid);
-      if (pIds) {
-        const updatedProducts = pIds.products.filter((item) => item != pid);
-        pIds.products = updatedProducts;
-        await pIds.save();
-      }
+      if (!service) return res.sendStatus(404);
+      const product = await ProductModel.findByIdAndDelete(pid);
+      if (product) await removeImage(product.img);
       res.status(200).end();
     } catch (error) {
       res.status(401).send(error).end();
@@ -173,9 +144,6 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const orders = await OrderModel.find();
-      orders.forEach((order) => {
-        order._id = order._id.toString();
-      });
       res.send(orders).end();
     } catch (error) {
       res.status(401).send(error).end();
